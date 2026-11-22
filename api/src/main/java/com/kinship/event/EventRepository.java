@@ -164,6 +164,26 @@ public class EventRepository {
                 .list();
     }
 
+    public List<ReminderRow> eventsStartingBetween(Instant from, Instant to) {
+        return jdbc.sql("""
+                        SELECT e.id, e.title, e.start_time, g.name AS group_name
+                          FROM events e JOIN groups g ON g.id = e.group_id
+                         WHERE e.status = 'SCHEDULED' AND e.start_time BETWEEN :from AND :to
+                        """)
+                .param("from", Timestamp.from(from)).param("to", Timestamp.from(to))
+                .query((rs, n) -> new ReminderRow(rs.getObject("id", UUID.class), rs.getString("title"),
+                        rs.getString("group_name"), rs.getTimestamp("start_time").toInstant()))
+                .list();
+    }
+
+    public List<UUID> goingUserIds(UUID eventId) {
+        return jdbc.sql("SELECT user_id FROM rsvps WHERE event_id = :id AND status = 'GOING'")
+                .param("id", eventId).query(UUID.class).list();
+    }
+
+    public record ReminderRow(UUID id, String title, String groupName, Instant startTime) {
+    }
+
     public List<EventSummary> listEvents(UUID groupId, Instant from, Instant to, int limit, UUID userId) {
         return jdbc.sql("""
                         SELECT e.id, e.series_id, e.title, e.start_time, e.end_time,

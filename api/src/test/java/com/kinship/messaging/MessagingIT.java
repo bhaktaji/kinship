@@ -39,7 +39,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"app.seed.enabled=false", "app.match.worker.enabled=false"})
+        properties = {"app.seed.enabled=true", "app.match.worker.enabled=false"})
 class MessagingIT {
 
     @Container
@@ -161,7 +161,8 @@ class MessagingIT {
         };
         MessageService service = new MessageService(messageRepository, groupRepository, recording,
                 org.mockito.Mockito.mock(com.kinship.common.ops.KinshipMetrics.class),
-                org.mockito.Mockito.mock(com.kinship.notification.NotificationService.class));
+                org.mockito.Mockito.mock(com.kinship.notification.NotificationService.class),
+                org.mockito.Mockito.mock(com.kinship.user.UserRepository.class));
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
 
         tx.executeWithoutResult(status -> {
@@ -217,7 +218,7 @@ class MessagingIT {
                 Map.of("email", email, "password", "Demo12345!", "display_name", "Messaging IT",
                         "timezone", "Europe/Berlin"), JsonNode.class);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        return response.getBody().path("access_token").asText();
+        return com.kinship.support.TestOnboarding.complete(rest, response.getBody().path("access_token").asText());
     }
 
     private HttpHeaders headers(String token) {

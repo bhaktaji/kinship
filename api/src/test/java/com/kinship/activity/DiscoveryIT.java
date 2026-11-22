@@ -94,6 +94,6 @@ class DiscoveryIT {
                         "password", "Demo12345!", "display_name", "Discovery User",
                         "timezone", "Europe/Berlin"), JsonNode.class);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        return response.getBody().get("access_token").asText();
+        return com.kinship.support.TestOnboarding.complete(rest, response.getBody().get("access_token").asText());
     }
 }

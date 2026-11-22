@@ -1,3 +1,5 @@
+import { imageUrl } from "@/lib/images";
+
 const tones = [
   "bg-[#EADFD3] text-[#6B4126]",
   "bg-[#DFE7D8] text-[#33502F]",
@@ -36,24 +38,33 @@ export function initials(name: string): string {
 
 export function Avatar({
   name,
+  src,
   size = "md",
   className = "",
   ring = false,
 }: {
   name: string;
+  src?: string | null;
   size?: keyof typeof sizes;
   className?: string;
   ring?: boolean;
 }) {
   const tone = tones[hash(name) % tones.length];
+  const url = imageUrl(src);
   return (
     <span
       aria-hidden="true"
-      className={`inline-flex shrink-0 items-center justify-center rounded-full font-semibold tracking-tight ${tone} ${
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-semibold tracking-tight ${tone} ${
         sizes[size]
       } ${ring ? "ring-2 ring-surface" : ""} ${className}`}
     >
-      {initials(name)}
+      {url ? (
+        // Signed URL: no bearer token is needed, and the asset id is unguessable.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={url} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+      ) : (
+        initials(name)
+      )}
     </span>
   );
 }

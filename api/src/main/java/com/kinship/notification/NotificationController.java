@@ -19,9 +19,11 @@ import java.util.UUID;
 @RequestMapping("/v1/notifications")
 public class NotificationController {
     private final NotificationService service;
+    private final NotificationTicketService tickets;
 
-    public NotificationController(NotificationService service) {
+    public NotificationController(NotificationService service, NotificationTicketService tickets) {
         this.service = service;
+        this.tickets = tickets;
     }
 
     @GetMapping
@@ -30,6 +32,11 @@ public class NotificationController {
                                  @RequestParam(defaultValue = "20") int limit) {
         Instant before = pageToken == null ? null : Instant.parse(pageToken);
         return service.list(require(principal).id(), before, limit);
+    }
+
+    @PostMapping("/ticket")
+    public NotificationTicketService.Issued ticket(@AuthenticationPrincipal UserPrincipal principal) {
+        return tickets.issue(require(principal).id());
     }
 
     @GetMapping("/unread-count")

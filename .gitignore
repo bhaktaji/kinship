@@ -34,3 +34,6 @@ api/uploads/
 *.iml
 Thumbs.db
 .DS_Store
+
+# P7 local image storage (default app.upload-dir)
+uploads/

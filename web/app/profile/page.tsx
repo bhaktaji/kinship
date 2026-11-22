@@ -35,6 +35,7 @@ export default function ProfilePage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [photoId, setPhotoId] = useState<string | undefined>(undefined);
+  const [removePhoto, setRemovePhoto] = useState(false);
 
   const interests = useQuery({
     queryKey: ["interests"],
@@ -77,6 +78,7 @@ export default function ProfilePage() {
             ],
             interests: selectedInterests.map((id) => ({ interest_id: id, weight: 1 })),
             profile_photo_asset_id: photoId,
+            remove_profile_photo: removePhoto,
           }),
         },
         token,
@@ -84,6 +86,7 @@ export default function ProfilePage() {
     onSuccess: async () => {
       setError(null);
       setNotice("Profile saved. Discovery now uses your location.");
+      setRemovePhoto(false);
       await refreshProfile();
     },
     onError: (caught) => {
@@ -160,7 +163,7 @@ export default function ProfilePage() {
 
             <div className="mt-4 flex flex-col items-center gap-5 sm:flex-row sm:items-start">
               <div className="relative shrink-0">
-                <Avatar name={displayName || "?"} size="xl" />
+                <Avatar name={displayName || "?"} src={user?.profile_photo_url} size="xl" />
                 <label className="absolute -bottom-1 -right-1 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-forest text-white shadow-md transition hover:bg-forest/90 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand">
                   <span className="sr-only">Upload profile photo</span>
                   <Icon name="image" size={15} />
@@ -211,6 +214,7 @@ export default function ProfilePage() {
                         className="font-semibold text-danger hover:underline"
                         onClick={() => {
                           setPhotoId(undefined);
+                          setRemovePhoto(true);
                           setNotice("Photo removed. Save profile to apply.");
                         }}
                       >

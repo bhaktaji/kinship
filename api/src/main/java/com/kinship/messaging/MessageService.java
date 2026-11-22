@@ -8,6 +8,8 @@ import com.kinship.messaging.dto.MessageDtos.MessagePage;
 import com.kinship.messaging.dto.MessageDtos.MessageResponse;
 import com.kinship.messaging.dto.MessageDtos.SendResponse;
 import com.kinship.messaging.dto.MessageDtos.SendResult;
+import com.kinship.user.UserRecord;
+import com.kinship.user.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -24,14 +26,16 @@ public class MessageService {
     private final RedisGroupPublisher publisher;
     private final KinshipMetrics metrics;
     private final NotificationService notifications;
+    private final UserRepository users;
 
     public MessageService(MessageRepository messages, GroupRepository groups, RedisGroupPublisher publisher,
-                          KinshipMetrics metrics, NotificationService notifications) {
+                          KinshipMetrics metrics, NotificationService notifications, UserRepository users) {
         this.messages = messages;
         this.groups = groups;
         this.publisher = publisher;
         this.metrics = metrics;
         this.notifications = notifications;
+        this.users = users;
     }
 
     @Transactional
@@ -61,11 +65,12 @@ public class MessageService {
         MessageRepository.MessageRow row = messages.findByClientId(groupId, clientMsgId)
                 .orElseThrow(() -> new IllegalStateException("Inserted message not found"));
         metrics.messageSent();
+        String groupName = groups.findGroup(groupId).map(GroupRepository.GroupRow::name).orElse("your group");
+        String senderName = users.findById(userId).map(UserRecord::displayName).orElse("Someone");
+        String preview = body.length() > 80 ? body.substring(0, 80) + "..." : body;
         for (UUID memberId : groups.activeMemberIds(groupId)) {
-            if (!memberId.equals(userId)) {
-                notifications.notify(memberId, "NEW_MESSAGE", "New group message",
-                        body.length() > 80 ? body.substring(0, 80) + "..." : body, "GROUP", groupId);
-            }
+            // One unread row per group, not one per message.
+            notifications.notifyChatMessage(memberId, userId, groupId, groupName, senderName, preview);
         }
         publishAfterCommit(row);
         return new SendResult(new SendResponse(row.id(), row.sequenceId(), row.createdAt()), true);

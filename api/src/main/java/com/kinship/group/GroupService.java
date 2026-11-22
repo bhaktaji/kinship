@@ -10,9 +10,15 @@ import com.kinship.group.dto.GroupDtos.GroupResponse;
 import com.kinship.group.dto.GroupDtos.JoinRequestResponse;
 import com.kinship.group.dto.GroupDtos.JoinRequestView;
 import com.kinship.group.dto.GroupDtos.JoinResponse;
+import com.kinship.group.dto.GroupDtos.MemberResponse;
 import com.kinship.group.dto.GroupDtos.MembershipUpdateRequest;
 import com.kinship.group.dto.GroupDtos.UpdateGroupRequest;
+import com.kinship.image.ImageRepository;
+import com.kinship.image.ImageUrlSigner;
 import com.kinship.notification.NotificationService;
+import com.kinship.user.UserRecord;
+import com.kinship.user.UserRepository;
+import com.kinship.user.dto.AvailabilitySlot;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,14 +34,24 @@ public class GroupService {
     private final EventRepository events;
     private final GroupPageCursor cursor;
     private final NotificationService notifications;
+    private final UserRepository users;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+    private final ImageUrlSigner signer;
+    private final ImageRepository images;
 
     public GroupService(GroupRepository groups, JoinRequestRepository joinRequests, EventRepository events,
-                        GroupPageCursor cursor, NotificationService notifications) {
+                        GroupPageCursor cursor, NotificationService notifications, UserRepository users,
+                        com.fasterxml.jackson.databind.ObjectMapper objectMapper, ImageUrlSigner signer,
+                        ImageRepository images) {
         this.groups = groups;
         this.joinRequests = joinRequests;
         this.events = events;
         this.cursor = cursor;
         this.notifications = notifications;
+        this.users = users;
+        this.objectMapper = objectMapper;
+        this.signer = signer;
+        this.images = images;
     }
 
     @Transactional
@@ -69,12 +85,16 @@ public class GroupService {
         GroupRepository.Membership membership = groups.membership(groupId, userId).orElse(null);
         boolean owner = membership != null && "OWNER".equals(membership.role())
                 && "ACTIVE".equals(membership.status());
-        var members = groups.members(groupId, owner);
+        var members = groups.members(groupId, owner).stream()
+                .map(m -> new MemberResponse(m.userId(), m.displayName(), m.role(), m.status(),
+                        m.joinedAt(), m.profilePhotoAssetId(),
+                        m.profilePhotoAssetId() == null ? null : signer.path(m.profilePhotoAssetId(), null)))
+                .toList();
         var nextEvents = events.listEvents(groupId, Instant.now(), Instant.now().plusSeconds(365L * 24 * 3600),
                 5, userId);
         return new GroupDetailResponse(
-                groups.toResponse(group, membership == null ? null : membership.role(),
-                        membership == null ? null : membership.status()),
+                withBanner(groups.toResponse(group, membership == null ? null : membership.role(),
+                        membership == null ? null : membership.status()), group),
                 members, nextEvents);
     }
 
@@ -85,10 +105,25 @@ public class GroupService {
         if (request.maxMembers() != null && request.maxMembers() < groups.activeMemberCount(groupId)) {
             throw ApiException.conflict("GROUP_SIZE_BELOW_MEMBERS", "max_members is below the active member count");
         }
+        if (Boolean.TRUE.equals(request.removeBanner())) {
+            groups.clearBanner(groupId);
+        }
+        if (request.bannerAssetId() != null) {
+            var asset = images.findById(request.bannerAssetId())
+                    .orElseThrow(() -> ApiException.badRequest("VALIDATION_ERROR", "Unknown image"));
+            if (!asset.ownerUserId().equals(userId) || !"GROUP_BANNER".equals(asset.imageType())) {
+                throw ApiException.forbidden("FORBIDDEN", "Not a banner you own");
+            }
+        }
         groups.updateGroup(groupId, request.name(), request.description(), request.maxMembers(),
                 request.visibility(), request.joinPolicy(), request.bannerAssetId());
         GroupRepository.GroupRow updated = groups.findGroup(groupId).orElse(group);
-        return groups.toResponse(updated, "OWNER", "ACTIVE");
+        // Switching to open membership resolves the queue instead of stranding
+        // applicants in PENDING forever.
+        if ("APPROVAL".equals(group.joinPolicy()) && "OPEN".equals(updated.joinPolicy())) {
+            resolvePendingForOpenMembership(groupId, updated.maxMembers(), userId);
+        }
+        return withBanner(groups.toResponse(updated, "OWNER", "ACTIVE"), updated);
     }
 
     @Transactional
@@ -117,7 +152,8 @@ public class GroupService {
         groups.upsertMembership(groupId, userId, "MEMBER", "ACTIVE");
         UUID ownerId = groups.findGroup(groupId).map(GroupRepository.GroupRow::createdBy).orElse(null);
         if (ownerId != null && !ownerId.equals(userId)) {
-            notifications.notify(ownerId, "NEW_MEMBER", "New member", "A user joined your group", "GROUP", groupId);
+            notifications.notify(ownerId, "NEW_MEMBER", "New member",
+                    displayName(userId) + " joined your group", "GROUP", groupId);
         }
         return new JoinResponse(groupId, "ACTIVE");
     }
@@ -151,7 +187,7 @@ public class GroupService {
         groups.upsertMembership(groupId, userId, "MEMBER", "PENDING");
         UUID ownerId = groups.findGroup(groupId).map(GroupRepository.GroupRow::createdBy).orElse(null);
         notifications.notify(ownerId, "JOIN_REQUEST_RECEIVED",
-                "New join request", "A user requested to join your group", "GROUP", groupId);
+                "New join request", displayName(userId) + " asked to join your group", "GROUP", groupId);
         return new JoinRequestResponse(requestId, groupId, "PENDING");
     }
 
@@ -163,7 +199,7 @@ public class GroupService {
 
     @Transactional
     public void approveJoinRequest(UUID ownerId, UUID requestId) {
-        JoinRequestRepository.JoinRequestRecord request = joinRequests.findById(requestId)
+        JoinRequestRepository.JoinRequestRecord request = joinRequests.findByIdForUpdate(requestId)
                 .orElseThrow(() -> ApiException.notFound("NOT_FOUND", "Join request not found"));
         GroupRepository.GroupLock group = groups.lockGroup(request.groupId())
                 .orElseThrow(() -> ApiException.notFound("NOT_FOUND", "Group not found"));
@@ -182,7 +218,7 @@ public class GroupService {
 
     @Transactional
     public void rejectJoinRequest(UUID ownerId, UUID requestId, String reason) {
-        JoinRequestRepository.JoinRequestRecord request = joinRequests.findById(requestId)
+        JoinRequestRepository.JoinRequestRecord request = joinRequests.findByIdForUpdate(requestId)
                 .orElseThrow(() -> ApiException.notFound("NOT_FOUND", "Join request not found"));
         requireOwner(ownerId, request.groupId());
         if (!"PENDING".equals(request.status())) {
@@ -191,14 +227,62 @@ public class GroupService {
         joinRequests.decide(requestId, "REJECTED", ownerId, reason);
         groups.upsertMembership(request.groupId(), request.userId(), "MEMBER", "LEFT");
         notifications.notify(request.userId(), "JOIN_REQUEST_REJECTED", "Join request rejected",
-                "Your request to join the group was rejected", "GROUP", request.groupId());
+                reason == null || reason.isBlank()
+                        ? "Your request to join the group was rejected"
+                        : "Your request to join the group was rejected: " + reason,
+                "GROUP", request.groupId());
+    }
+
+    /** Approve as many queued applicants as capacity allows, cancel the rest. */
+    private void resolvePendingForOpenMembership(UUID groupId, int maxMembers, UUID ownerId) {
+        for (JoinRequestRepository.JoinRequestRecord r : joinRequests.listPending(groupId)) {
+            if (groups.activeMemberCount(groupId) < maxMembers) {
+                joinRequests.decide(r.id(), "APPROVED", ownerId, "Auto-approved: group moved to open membership");
+                groups.upsertMembership(groupId, r.userId(), "MEMBER", "ACTIVE");
+                notifications.notify(r.userId(), "JOIN_REQUEST_APPROVED", "Join request approved",
+                        "The group is now open, so you are a member", "GROUP", groupId);
+            } else {
+                joinRequests.decide(r.id(), "CANCELLED", ownerId, "Group moved to open membership but is full");
+                groups.upsertMembership(groupId, r.userId(), "MEMBER", "LEFT");
+                notifications.notify(r.userId(), "JOIN_REQUEST_REJECTED", "Join request not accepted",
+                        "The group is full. You can join automatically once a seat opens", "GROUP", groupId);
+            }
+        }
+    }
+
+    private GroupResponse withBanner(GroupResponse base, GroupRepository.GroupRow row) {
+        return groups.toResponse(base, row.bannerAssetId() == null ? null : signer.path(row.bannerAssetId(), null));
+    }
+
+    private String displayName(UUID userId) {
+        return users.findById(userId).map(UserRecord::displayName).orElse("A member");
     }
 
     private JoinRequestView toJoinRequestView(JoinRequestRepository.JoinRequestRecord r) {
         return new JoinRequestView(r.id(), r.groupId(), r.userId(), r.reason(), r.shareWorkplace(),
-                r.displayName(), r.bio(), r.hobbiesJson(), r.profession(),
+                r.displayName(), r.bio(), readStringList(r.hobbiesJson()), r.profession(),
                 r.shareWorkplace() && r.workplaceShared() ? r.workplace() : null,
-                r.profilePhotoAssetId(), r.availabilityJson(), r.createdAt());
+                r.profilePhotoAssetId(),
+                r.profilePhotoAssetId() == null ? null : signer.path(r.profilePhotoAssetId(), null),
+                readAvailability(r.availabilityJson()), r.createdAt());
+    }
+
+    private List<String> readStringList(String json) {
+        if (json == null || json.isBlank()) return List.of();
+        try {
+            return objectMapper.readValue(json, new com.fasterxml.jackson.core.type.TypeReference<List<String>>() { });
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    private List<AvailabilitySlot> readAvailability(String json) {
+        if (json == null || json.isBlank()) return List.of();
+        try {
+            return objectMapper.readValue(json, new com.fasterxml.jackson.core.type.TypeReference<List<AvailabilitySlot>>() { });
+        } catch (Exception e) {
+            return List.of();
+        }
     }
 
     @Transactional

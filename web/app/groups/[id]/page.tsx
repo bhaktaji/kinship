@@ -16,9 +16,10 @@ import { PageSkeleton } from "@/components/Skeletons";
 import { StatusPill } from "@/components/StatusPill";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetch, ApiError } from "@/lib/api";
-import { formatCoordinates, formatDateTime } from "@/lib/format";
+import { dayName, formatCoordinates, formatDateTime } from "@/lib/format";
+import { imageUrl, uploadImage } from "@/lib/images";
 import { useOnlineStatus } from "@/lib/use-online";
-import type { EventSummary, GroupDetail, ReviewSummary } from "@/lib/types";
+import type { EventSummary, GroupDetail, JoinRequestView, ReviewSummary } from "@/lib/types";
 
 const DAY_CODES = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
@@ -77,6 +78,12 @@ export default function GroupDetailPage() {
     enabled: Boolean(token) || !online,
   });
 
+  const joinRequests = useQuery({
+    queryKey: ["join-requests", groupId, token],
+    queryFn: () => apiFetch<JoinRequestView[]>("/v1/groups/" + groupId + "/join-requests", {}, token),
+    enabled: Boolean(token) && query.data?.group.my_role === "OWNER",
+  });
+
   const fail = (caught: unknown) => {
     setNotice(null);
     setError(caught instanceof ApiError ? caught.message : "The action could not be completed.");
@@ -128,6 +135,65 @@ export default function GroupDetailPage() {
     onSuccess: () => {
       setError(null);
       setNotice("Membership updated.");
+      refresh();
+    },
+    onError: fail,
+  });
+
+  const decideRequest = useMutation({
+    mutationFn: ({ requestId, action }: { requestId: string; action: "approve" | "reject" }) =>
+      apiFetch<void>("/v1/groups/join-requests/" + requestId + "/" + action, {
+        method: "POST",
+        body: action === "reject" ? JSON.stringify({}) : undefined,
+      }, token),
+    onSuccess: (_result, variables) => {
+      setError(null);
+      setNotice(variables.action === "approve" ? "Applicant approved." : "Applicant declined.");
+      refresh();
+      void queryClient.invalidateQueries({ queryKey: ["join-requests", groupId] });
+    },
+    onError: fail,
+  });
+
+  const changeJoinPolicy = useMutation({
+    mutationFn: (joinPolicy: "OPEN" | "APPROVAL") =>
+      apiFetch<unknown>("/v1/groups/" + groupId, {
+        method: "PATCH",
+        body: JSON.stringify({ join_policy: joinPolicy }),
+      }, token),
+    onSuccess: () => {
+      setError(null);
+      setNotice("Join policy updated.");
+      refresh();
+    },
+    onError: fail,
+  });
+
+  const changeBanner = useMutation({
+    mutationFn: async (file: File) => {
+      const uploaded = await uploadImage(token, file, "GROUP_BANNER", { groupId });
+      await apiFetch<unknown>("/v1/groups/" + groupId, {
+        method: "PATCH",
+        body: JSON.stringify({ banner_asset_id: uploaded.image_id }),
+      }, token);
+    },
+    onSuccess: () => {
+      setError(null);
+      setNotice("Group banner updated.");
+      refresh();
+    },
+    onError: fail,
+  });
+
+  const removeBanner = useMutation({
+    mutationFn: () =>
+      apiFetch<unknown>("/v1/groups/" + groupId, {
+        method: "PATCH",
+        body: JSON.stringify({ remove_banner: true }),
+      }, token),
+    onSuccess: () => {
+      setError(null);
+      setNotice("Group banner removed.");
       refresh();
     },
     onError: fail,
@@ -197,7 +263,6 @@ export default function GroupDetailPage() {
   const isOwner = group.my_role === "OWNER" && group.my_status === "ACTIVE";
   const isMember = group.my_status === "ACTIVE";
   const isPending = group.my_status === "PENDING";
-  const pendingMembers = members.filter((member) => member.status === "PENDING");
   const activeMembers = members.filter((member) => member.status === "ACTIVE");
   const summary = reviews.data;
   const place = group.location.address ?? "Berlin";
@@ -208,7 +273,17 @@ export default function GroupDetailPage() {
 
       <section className="card overflow-hidden">
         <div className="relative">
-          <CategoryArt category={group.category} className="h-32 sm:h-40" detail />
+          {group.banner_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={imageUrl(group.banner_url)}
+              alt={`${group.name} banner`}
+              className="h-32 w-full object-cover sm:h-40"
+              loading="lazy"
+            />
+          ) : (
+            <CategoryArt category={group.category} className="h-32 sm:h-40" detail />
+          )}
           <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-center gap-2 p-4">
             <span className="pill bg-surface/90 text-ink backdrop-blur">{group.category}</span>
             <span className="pill bg-surface/90 text-ink backdrop-blur">
@@ -313,6 +388,10 @@ export default function GroupDetailPage() {
                 />
                 Share workplace with admins
               </label>
+              <p className="text-[0.75rem] leading-relaxed text-muted">
+                Group admins will see your name, photo, bio, interests, hobbies, availability and reason.
+                Your workplace is shared only if you tick the box below.
+              </p>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -469,7 +548,8 @@ export default function GroupDetailPage() {
                 Members
               </h2>
               <span className="text-small text-muted">
-                {activeMembers.length} active{pendingMembers.length > 0 ? ` · ${pendingMembers.length} pending` : ""}
+                {activeMembers.length} active
+                {(joinRequests.data?.length ?? 0) > 0 ? ` · ${joinRequests.data?.length} pending` : ""}
               </span>
             </div>
 
@@ -477,7 +557,7 @@ export default function GroupDetailPage() {
               {activeMembers.map((member) => (
                 <div key={member.user_id} className="flex items-center justify-between gap-3 rounded-md border border-line bg-surface p-3.5">
                   <div className="flex min-w-0 items-center gap-3">
-                    <Avatar name={member.display_name} size="md" />
+                    <Avatar name={member.display_name} src={member.profile_photo_url} size="md" />
                     <div className="min-w-0">
                       <p className="truncate text-small font-semibold text-ink">{member.display_name}</p>
                       <p className="text-[0.75rem] text-muted">
@@ -499,34 +579,69 @@ export default function GroupDetailPage() {
               ))}
             </div>
 
-            {isOwner && pendingMembers.length > 0 ? (
+            {isOwner ? (
               <div className="space-y-2 rounded-md border border-warning/25 bg-warning/[0.05] p-3">
-                <h3 className="px-1 text-small font-semibold text-warning">Join requests</h3>
-                {pendingMembers.map((member) => (
-                  <div key={member.user_id} className="flex flex-wrap items-center justify-between gap-3 rounded-sm bg-surface p-3">
-                    <div className="flex items-center gap-2.5">
-                      <Avatar name={member.display_name} size="sm" />
-                      <span className="text-small font-medium text-ink">{member.display_name}</span>
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <h3 className="text-small font-semibold text-warning">Join requests</h3>
+                  <span className="text-[0.75rem] text-muted">
+                    {joinRequests.data?.length ?? 0} waiting
+                  </span>
+                </div>
+                {(joinRequests.data ?? []).length === 0 ? (
+                  <p className="px-1 text-small text-muted">No one is waiting for approval.</p>
+                ) : null}
+                {(joinRequests.data ?? []).map((request) => (
+                  <article key={request.request_id} className="space-y-2 rounded-sm bg-surface p-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <Avatar name={request.display_name} src={request.profile_photo_url} size="md" />
+                        <div>
+                          <p className="text-small font-semibold text-ink">{request.display_name}</p>
+                          {request.bio ? <p className="text-[0.75rem] text-muted">{request.bio}</p> : null}
+                        </div>
+                      </div>
+                      <span className="text-[0.75rem] text-faint">{formatDateTime(request.created_at)}</span>
+                    </div>
+                    <p className="rounded-sm bg-canvas/70 p-2 text-small text-ink">
+                      “{request.reason}”
+                    </p>
+                    <div className="flex flex-wrap gap-1.5 text-[0.75rem] text-muted">
+                      {(request.hobbies ?? []).map((hobby) => (
+                        <span key={hobby} className="pill bg-canvas text-muted">{hobby}</span>
+                      ))}
+                      {(request.availability ?? []).map((slot) => (
+                        <span key={slot.day_of_week} className="pill bg-canvas text-muted">
+                          {dayName(slot.day_of_week)} {slot.start_local}–{slot.end_local}
+                        </span>
+                      ))}
+                      {request.profession ? (
+                        <span className="pill bg-canvas text-muted">{request.profession}</span>
+                      ) : null}
+                      {request.workplace ? (
+                        <span className="pill bg-brand/10 text-brand">
+                          Workplace shared: {request.workplace}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="flex gap-2">
                       <button
                         type="button"
                         className="btn-primary btn-sm"
-                        onClick={() => memberAction.mutate({ userId: member.user_id, status: "ACTIVE" })}
-                        disabled={memberAction.isPending}
+                        onClick={() => decideRequest.mutate({ requestId: request.request_id, action: "approve" })}
+                        disabled={decideRequest.isPending}
                       >
                         Approve
                       </button>
                       <button
                         type="button"
                         className="btn-secondary btn-sm"
-                        onClick={() => memberAction.mutate({ userId: member.user_id, status: "REMOVED" })}
-                        disabled={memberAction.isPending}
+                        onClick={() => decideRequest.mutate({ requestId: request.request_id, action: "reject" })}
+                        disabled={decideRequest.isPending}
                       >
-                        Decline
+                        Reject
                       </button>
                     </div>
-                  </div>
+                  </article>
                 ))}
               </div>
             ) : null}
@@ -567,8 +682,32 @@ export default function GroupDetailPage() {
                           <Stars value={review.overall_rating} size={12} />
                           <span className="text-[0.75rem] font-medium text-ink">{review.overall_rating}/5</span>
                         </div>
+                        {review.author_name ? (
+                          <p className="mt-1 text-[0.75rem] font-medium text-faint">{review.author_name}</p>
+                        ) : null}
                         {review.feedback ? (
                           <p className="mt-1 text-small text-muted">{review.feedback}</p>
+                        ) : null}
+                        {(review.photo_urls ?? []).length > 0 ? (
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {(review.photo_urls ?? []).map((photo, index) => (
+                              <a
+                                key={photo}
+                                href={imageUrl(photo)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="block h-16 w-16 overflow-hidden rounded-sm border border-line"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={imageUrl(photo)}
+                                  alt={`Review photo ${index + 1}`}
+                                  loading="lazy"
+                                  className="h-full w-full object-cover"
+                                />
+                              </a>
+                            ))}
+                          </div>
                         ) : null}
                         {review.vibe_tags?.length ? (
                           <div className="mt-1.5 flex flex-wrap gap-1">
@@ -599,7 +738,22 @@ export default function GroupDetailPage() {
               <div className="flex items-start justify-between gap-3">
                 <dt className="text-muted">Join policy</dt>
                 <dd className="font-medium text-ink">
-                  {group.join_policy === "APPROVAL" ? "Approval" : "Open"}
+                  {isOwner ? (
+                    <select
+                      aria-label="Join policy"
+                      className="rounded-sm border border-line bg-surface px-2 py-1 text-small font-medium"
+                      value={group.join_policy ?? "OPEN"}
+                      onChange={(event) => changeJoinPolicy.mutate(event.target.value as "OPEN" | "APPROVAL")}
+                      disabled={changeJoinPolicy.isPending}
+                    >
+                      <option value="OPEN">Open</option>
+                      <option value="APPROVAL">Approval</option>
+                    </select>
+                  ) : group.join_policy === "APPROVAL" ? (
+                    "Approval"
+                  ) : (
+                    "Open"
+                  )}
                 </dd>
               </div>
               <div className="flex items-start justify-between gap-3">
@@ -619,9 +773,35 @@ export default function GroupDetailPage() {
                 <dd className="text-right font-medium text-ink">{place}</dd>
               </div>
             </dl>
-            <div className="mt-4">
+                          <div className="mt-4">
               <CapacityMeter current={group.active_member_count} max={group.max_members} />
             </div>
+            {isOwner ? (
+              <div className="mt-4 space-y-2 border-t border-line pt-3">
+                <p className="text-small font-semibold text-ink">Group banner</p>
+                <input
+                  type="file"
+                  aria-label="Upload group banner"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  className="block w-full text-[0.75rem] text-muted file:mr-2 file:rounded-full file:border-0 file:bg-brand-soft file:px-2.5 file:py-1 file:text-[0.75rem] file:font-semibold file:text-brand"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) changeBanner.mutate(file);
+                  }}
+                  disabled={changeBanner.isPending}
+                />
+                {group.banner_url ? (
+                  <button
+                    type="button"
+                    className="text-[0.75rem] font-semibold text-danger hover:underline"
+                    onClick={() => removeBanner.mutate()}
+                    disabled={removeBanner.isPending}
+                  >
+                    Remove banner
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </section>
 
           <section className="rounded-lg border border-line bg-brand-soft p-4">

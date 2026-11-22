@@ -19,6 +19,7 @@ public record UserProfileResponse(
         String workplace,
         boolean workplaceShared,
         UUID profilePhotoAssetId,
+        String profilePhotoUrl,
         boolean onboardingCompleted,
         int onboardingStep) {
 }

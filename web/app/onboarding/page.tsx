@@ -6,8 +6,10 @@ import { useEffect, useState } from "react";
 import { Alert } from "@/components/Alert";
 import { Icon } from "@/components/Icon";
 import { PageSkeleton } from "@/components/Skeletons";
+import { Avatar } from "@/components/Avatar";
 import { useAuth } from "@/lib/auth-context";
 import { apiFetch, ApiError } from "@/lib/api";
+import { uploadImage } from "@/lib/images";
 import { dayName, formatCoordinates } from "@/lib/format";
 import type { InterestsResponse, User } from "@/lib/types";
 
@@ -44,6 +46,33 @@ export default function OnboardingPage() {
   const [endLocal, setEndLocal] = useState("21:00");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [photoId, setPhotoId] = useState<string | null>(null);
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  const draft = useMutation({
+    // Progress is saved on every step so a refresh never loses answers.
+    mutationFn: (nextStep: number) =>
+      apiFetch<User>(
+        "/v1/users/me",
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            display_name: displayName,
+            location: { lat: Number(lat), lng: Number(lng) },
+            availability: [{ day_of_week: dayOfWeek, start_local: startLocal, end_local: endLocal }],
+            interests: selectedInterests.map((id) => ({ interest_id: id, weight: 1 })),
+            hobbies: hobbies.split(",").map((h) => h.trim()).filter(Boolean),
+            bio,
+            profession,
+            workplace,
+            workplace_shared: shareWorkplace,
+            onboarding_step: nextStep,
+          }),
+        },
+        token,
+      ),
+  });
 
   const interests = useQuery({
     queryKey: ["interests"],
@@ -64,6 +93,8 @@ export default function OnboardingPage() {
     setProfession(user.profession ?? "");
     setWorkplace(user.workplace ?? "");
     setShareWorkplace(Boolean(user.workplace_shared));
+    setPhotoId(user.profile_photo_asset_id ?? null);
+    setPhotoUrl(user.profile_photo_url ?? null);
     if (user.availability.length > 0) {
       const s = user.availability[0];
       setDayOfWeek(s.day_of_week);
@@ -88,6 +119,7 @@ export default function OnboardingPage() {
             profession,
             workplace,
             workplace_shared: shareWorkplace,
+            profile_photo_asset_id: photoId ?? undefined,
             onboarding_completed: true,
           }),
         },
@@ -151,17 +183,43 @@ export default function OnboardingPage() {
       ? formatCoordinates(Number(lat), Number(lng))
       : "No location set";
 
+  async function pickPhoto(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file || !token) return;
+    setUploading(true);
+    setError(null);
+    try {
+      const uploaded = await uploadImage(token, file, "PROFILE");
+      setPhotoId(uploaded.image_id);
+      setPhotoUrl(uploaded.url);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not upload that photo.");
+    } finally {
+      setUploading(false);
+    }
+  }
+
   function goNext() {
     setError(null);
     if (step === 1 && displayName.trim().length < 2) {
       setError("Add a display name of at least two characters.");
       return;
     }
+    if (step === 2 && selectedInterests.length < 1) {
+      setError("Choose at least one interest to continue.");
+      return;
+    }
+    if (step === 2 && hobbies.trim().length === 0) {
+      setError("Add at least one hobby so people know what you enjoy.");
+      return;
+    }
     if (step === 3 && !timeValid) {
       setError("The end time must be after the start time.");
       return;
     }
-    setStep((current) => Math.min(3, current + 1));
+    const next = Math.min(3, step + 1);
+    draft.mutate(next);
+    setStep(next);
   }
 
   return (
@@ -255,6 +313,24 @@ export default function OnboardingPage() {
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
+              <div className="flex items-center gap-3">
+                <Avatar name={displayName || "You"} src={photoUrl} size="lg" />
+                <div>
+                  <label className="label" htmlFor="onboarding-photo">
+                    Profile photo <span className="font-normal text-faint">(optional)</span>
+                  </label>
+                  <input
+                    id="onboarding-photo"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    className="mt-1 block w-full text-small text-muted file:mr-3 file:rounded-full file:border-0 file:bg-brand-soft file:px-3 file:py-1.5 file:text-small file:font-semibold file:text-brand"
+                    onChange={pickPhoto}
+                    disabled={uploading}
+                  />
+                  {uploading ? <p className="hint">Uploading…</p> : null}
+                </div>
+              </div>
+
               <div className="field-group">
                 <label htmlFor="onboarding-profession" className="label">
                   Profession <span className="font-normal text-faint">(optional)</span>
@@ -362,7 +438,7 @@ export default function OnboardingPage() {
 
             <div className="field-group">
               <label htmlFor="onboarding-hobbies" className="label">
-                Hobbies <span className="font-normal text-faint">(optional)</span>
+                Hobbies <span className="font-normal text-faint">(required)</span>
               </label>
               <input
                 id="onboarding-hobbies"

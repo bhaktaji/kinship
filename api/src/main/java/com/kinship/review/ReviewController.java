@@ -33,8 +33,12 @@ public class ReviewController {
 
     @GetMapping("/groups/{groupId}/reviews")
     public ReviewSummaryView summary(@AuthenticationPrincipal UserPrincipal principal, @PathVariable UUID groupId) {
-        require(principal);
-        return service.summary(groupId);
+        return service.summary(require(principal).id(), groupId);
+    }
+
+    @PostMapping("/reviews/{reviewId}/hide")
+    public void hide(@AuthenticationPrincipal UserPrincipal principal, @PathVariable UUID reviewId) {
+        service.hide(require(principal).id(), reviewId);
     }
 
     @PostMapping("/reviews/{reviewId}/report")

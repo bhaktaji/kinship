@@ -26,7 +26,8 @@ export default function RegisterPage() {
     setSubmitting(true);
     try {
       await register({ email, password, displayName, timezone: "Europe/Berlin" });
-      router.push("/");
+      // New accounts must finish onboarding before discovery opens.
+      router.push("/onboarding");
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "Unable to create the account. Please retry.");
     } finally {

@@ -287,9 +287,11 @@ class MatchingIT {
         Map<String, Object> body = new java.util.LinkedHashMap<>();
         body.put("location", Map.of("lat", lat, "lng", lng));
         body.put("interests", interests);
+        body.put("hobbies", List.of("reading"));
         if (availability) {
             body.put("availability", List.of(Map.of("day_of_week", 4,
                     "start_local", "18:00", "end_local", "21:00")));
+            body.put("onboarding_completed", true);
         }
         HttpHeaders headers = headers(token);
         headers.setContentType(MediaType.APPLICATION_JSON);

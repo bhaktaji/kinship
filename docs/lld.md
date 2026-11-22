@@ -674,3 +674,63 @@ Email verification/reset, push notifications, check-in/attendance, reporting and
 blocking, payments, group deletion, recurrence editing, multi-group WebSocket
 connections, and search by free text. Adding any of these requires a documented
 scope change, not an undocumented endpoint.
+
+## 11. P7 API Surface
+
+### 11.1 Onboarding and profile
+
+| Method | Path | Behaviour |
+|---|---|---|
+| PATCH | `/v1/users/me` | Partial profile update; accepts `onboarding_step`, `profile_photo_asset_id`, `remove_profile_photo`, `onboarding_completed`. Setting completion without the required fields returns `400 ONBOARDING_INCOMPLETE`. |
+| GET | `/v1/users/me` | Returns profile plus `profile_photo_url` (signed) and onboarding state. |
+
+Gated groups: discovery, groups, events, messaging, matching and invitations. Allowed while
+incomplete: `/v1/auth/**`, `/v1/users/me`, `/v1/interests`, `/v1/notifications/**`, `/v1/images/**`,
+`/v1/ws/**`, health endpoints. Error body: `{"error":{"code":"ONBOARDING_REQUIRED", ...}}`.
+
+### 11.2 Join requests
+
+| Method | Path | Behaviour |
+|---|---|---|
+| POST | `/v1/groups/{id}/join-requests` | `{reason, share_workplace}`; `APPROVAL` groups only; one pending request. |
+| GET | `/v1/groups/{id}/join-requests` | Owner only; applicant cards with bio, hobbies, availability, profession and workplace only when consented. |
+| POST | `/v1/groups/join-requests/{requestId}/approve` | Owner only; locks the request row, checks capacity, creates membership. |
+| POST | `/v1/groups/join-requests/{requestId}/reject` | Owner only; stores reason, notifies applicant, starts the 7-day cooldown. |
+
+Switching a group from `APPROVAL` to `OPEN` approves pending requests up to capacity and cancels
+the remainder, notifying each applicant. Owners are the group admins in the current schema.
+
+### 11.3 Notifications
+
+| Method | Path | Behaviour |
+|---|---|---|
+| GET | `/v1/notifications?pageToken=&limit=` | Newest first, timestamp cursor, unread count. |
+| GET | `/v1/notifications/unread-count` | `{unread_count}`. |
+| PATCH | `/v1/notifications/{id}/read` | Idempotent; scoped to the caller. |
+| POST | `/v1/notifications/read-all` | Marks all unread rows read. |
+| POST | `/v1/notifications/ticket` | Single-use 60 s ticket for the socket. |
+| WS | `/v1/ws/notifications?ticket=` | Frames: `{"type":"ready"}` then `{"type":"notification", ...}`. |
+
+Chat notifications upsert on `(user_id, group_key)` where unread, incrementing nothing visible but
+bumping `created_at` and the latest preview, so one group produces one unread row.
+
+### 11.4 Reviews
+
+| Method | Path | Behaviour |
+|---|---|---|
+| POST | `/v1/events/{occurrenceId}/reviews` | Attendee only, after `end_time`; create or edit within 7 days; duplicate insert surfaces `409 REVIEW_EXISTS`. |
+| GET | `/v1/groups/{groupId}/reviews` | Count, averages (`null` when none), top vibe tags, recent visible reviews. |
+| POST | `/v1/reviews/{reviewId}/report` | One report per user; cannot report your own. |
+| POST | `/v1/reviews/{reviewId}/hide` | Group owner moderation; hidden reviews leave summaries. |
+
+### 11.5 Images
+
+| Method | Path | Behaviour |
+|---|---|---|
+| POST | `/v1/images?type=PROFILE\|GROUP_BANNER\|REVIEW&groupId=&reviewId=` | Multipart `file`; returns `image_id`, `url`, `thumb_url`, dimensions. |
+| GET | `/v1/images/{id}?exp=&sig=&variant=thumb` | Signed read; unsigned reads need a bearer token. |
+| DELETE | `/v1/images/{id}` | Owner only; removes bytes, thumbnail and row. |
+
+Validation: 5 MB maximum, magic-byte sniffing (declared content type is ignored), decodable
+JPEG/PNG/GIF required (WebP accepted by signature), 100 assets per user, ownership by type.
+Responses use `Cache-Control: private` with one day for signed and five minutes for token reads.

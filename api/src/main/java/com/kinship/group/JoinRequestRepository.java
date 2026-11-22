@@ -71,6 +71,15 @@ public class JoinRequestRepository {
                 .query((rs, n) -> rs.getTimestamp("decided_at").toInstant()).optional();
     }
 
+    /** Locks the request row so concurrent admin decisions cannot both win. */
+    public Optional<JoinRequestRecord> findByIdForUpdate(UUID id) {
+        return jdbc.sql("""
+                        SELECT id, group_id, user_id, reason, share_workplace, status, created_at
+                          FROM group_join_requests WHERE id = :id FOR UPDATE
+                        """)
+                .param("id", id).query(this::map).optional();
+    }
+
     public Optional<JoinRequestRecord> findById(UUID id) {
         return jdbc.sql("""
                         SELECT id, group_id, user_id, reason, share_workplace, status, created_at

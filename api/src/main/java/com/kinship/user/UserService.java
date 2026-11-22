@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kinship.activity.H3Service;
 import com.kinship.common.api.ApiException;
+import com.kinship.image.ImageRepository;
+import com.kinship.image.ImageUrlSigner;
 import com.kinship.user.dto.AvailabilitySlot;
 import com.kinship.user.dto.InterestResponse;
 import com.kinship.user.dto.LocationResponse;
@@ -28,11 +30,16 @@ public class UserService {
     private final UserRepository users;
     private final H3Service h3;
     private final ObjectMapper objectMapper;
+    private final ImageUrlSigner signer;
+    private final ImageRepository images;
 
-    public UserService(UserRepository users, H3Service h3, ObjectMapper objectMapper) {
+    public UserService(UserRepository users, H3Service h3, ObjectMapper objectMapper, ImageUrlSigner signer,
+                       ImageRepository images) {
         this.users = users;
         this.h3 = h3;
         this.objectMapper = objectMapper;
+        this.signer = signer;
+        this.images = images;
     }
 
     @Transactional(readOnly = true)
@@ -60,6 +67,13 @@ public class UserService {
         }
         validateAvailability(request.availability());
         validateInterests(request.interests());
+        if (request.profilePhotoAssetId() != null) {
+            var asset = images.findById(request.profilePhotoAssetId())
+                    .orElseThrow(() -> ApiException.badRequest("VALIDATION_ERROR", "Unknown image"));
+            if (!asset.ownerUserId().equals(userId) || !"PROFILE".equals(asset.imageType())) {
+                throw ApiException.forbidden("FORBIDDEN", "Not a profile image you own");
+            }
+        }
 
         users.updateBasics(userId, request.displayName(), request.timezone());
         if (request.location() != null) {
@@ -72,10 +86,9 @@ public class UserService {
         if (request.interests() != null) {
             users.replaceInterests(userId, request.interests());
         }
-
-        UserRecord refreshed = users.findById(userId).orElse(current);
-        boolean completed = isOnboardingComplete(refreshed, request);
-        int step = Boolean.TRUE.equals(request.onboardingCompleted()) ? 4 : refreshed.onboardingStep();
+        if (Boolean.TRUE.equals(request.removeProfilePhoto())) {
+            users.clearProfilePhoto(userId);
+        }
         users.updateExtended(userId,
                 request.bio(),
                 request.hobbies() == null ? null : writeStringList(request.hobbies()),
@@ -83,38 +96,40 @@ public class UserService {
                 request.workplace(),
                 request.workplaceShared(),
                 request.profilePhotoAssetId(),
-                completed || Boolean.TRUE.equals(request.onboardingCompleted()),
-                completed ? Math.max(step, 4) : step);
+                null,
+                null);
+
+        UserRecord refreshed = users.findById(userId).orElse(current);
+        // Completion is derived from what is actually persisted, never from the
+        // client flag alone.
+        boolean completed = meetsOnboardingRequirements(refreshed);
+        if (Boolean.TRUE.equals(request.onboardingCompleted()) && !completed) {
+            throw new ApiException(org.springframework.http.HttpStatus.BAD_REQUEST, "ONBOARDING_INCOMPLETE",
+                    "Add a display name, location, availability, at least one interest and one hobby to finish onboarding",
+                    onboardingMissing(refreshed));
+        }
+        int step = completed ? 4
+                : request.onboardingStep() != null ? request.onboardingStep() : refreshed.onboardingStep();
+        users.setOnboardingState(userId, completed, step);
         return toProfile(users.findById(userId).orElse(refreshed));
     }
 
-    private boolean isOnboardingComplete(UserRecord user, UpdateProfileRequest request) {
-        String displayName = request.displayName() != null ? request.displayName() : user.displayName();
-        if (displayName == null || displayName.isBlank()) {
-            return false;
-        }
-        LocationResponse location = user.lat() == null || user.lng() == null ? null : new LocationResponse(user.lat(), user.lng());
-        if (request.location() != null) {
-            location = new LocationResponse(request.location().lat(), request.location().lng());
-        }
-        if (location == null) {
-            return false;
-        }
-        List<AvailabilitySlot> availability = request.availability() != null ? request.availability() : readAvailability(user.availabilityJson());
-        if (availability == null || availability.isEmpty()) {
-            return false;
-        }
-        List<UserInterestResponse> interests = user.id() == null ? List.of() : users.findUserInterests(user.id()).stream()
-                .map(i -> new UserInterestResponse(i.interestId(), i.slug(), i.name(), i.weight())).toList();
-        // interests must exist; reuse current if not changed
-        if (interests.isEmpty() && (request.interests() == null || request.interests().isEmpty())) {
-            return false;
-        }
-        List<String> hobbies = request.hobbies() != null ? request.hobbies() : readStringList(user.hobbiesJson());
-        if (hobbies == null || hobbies.isEmpty()) {
-            return false;
-        }
-        return true;
+    private boolean meetsOnboardingRequirements(UserRecord user) {
+        return user.displayName() != null && !user.displayName().isBlank()
+                && user.lat() != null && user.lng() != null
+                && !readAvailability(user.availabilityJson()).isEmpty()
+                && !readStringList(user.hobbiesJson()).isEmpty()
+                && !users.findUserInterests(user.id()).isEmpty();
+    }
+
+    private Map<String, Object> onboardingMissing(UserRecord user) {
+        Map<String, Object> missing = new java.util.LinkedHashMap<>();
+        if (user.displayName() == null || user.displayName().isBlank()) missing.put("display_name", true);
+        if (user.lat() == null || user.lng() == null) missing.put("location", true);
+        if (readAvailability(user.availabilityJson()).isEmpty()) missing.put("availability", true);
+        if (readStringList(user.hobbiesJson()).isEmpty()) missing.put("hobbies", true);
+        if (users.findUserInterests(user.id()).isEmpty()) missing.put("interests", true);
+        return missing;
     }
 
     @Transactional(readOnly = true)
@@ -171,7 +186,9 @@ public class UserService {
         return new UserProfileResponse(user.id(), user.email(), user.displayName(), user.timezone(),
                 location, availability, interests, user.createdAt(),
                 user.bio(), readStringList(user.hobbiesJson()), user.profession(), user.workplace(),
-                user.workplaceShared(), user.profilePhotoAssetId(), user.onboardingCompleted(), user.onboardingStep());
+                user.workplaceShared(), user.profilePhotoAssetId(),
+                user.profilePhotoAssetId() == null ? null : signer.path(user.profilePhotoAssetId(), null),
+                user.onboardingCompleted(), user.onboardingStep());
     }
 
     private List<String> readStringList(String json) {

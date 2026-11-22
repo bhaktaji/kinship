@@ -82,6 +82,7 @@ export interface User {
   workplace?: string;
   workplace_shared?: boolean;
   profile_photo_asset_id?: string;
+  profile_photo_url?: string;
   onboarding_completed?: boolean;
   onboarding_step?: number;
 }
@@ -119,6 +120,7 @@ export interface Group {
   active_member_count: number;
   my_role?: "OWNER" | "MEMBER" | null;
   my_status?: "ACTIVE" | "PENDING" | null;
+  banner_url?: string;
 }
 
 export interface GroupMember {
@@ -128,6 +130,7 @@ export interface GroupMember {
   status: "ACTIVE" | "PENDING";
   joined_at: string;
   profile_photo_asset_id?: string;
+  profile_photo_url?: string;
 }
 
 export interface EventSummary {
@@ -294,6 +297,7 @@ export interface JoinRequestView {
   profession?: string;
   workplace?: string;
   profile_photo_asset_id?: string;
+  profile_photo_url?: string;
   availability?: { day_of_week: number; start_local: string; end_local: string }[];
   created_at: string;
 }
@@ -307,6 +311,11 @@ export interface ReviewView {
   organization_rating: number;
   feedback?: string;
   vibe_tags?: string[];
+  author_name?: string;
+  author_photo_asset_id?: string;
+  author_photo_url?: string;
+  photo_asset_ids?: string[];
+  photo_urls?: string[];
   created_at: string;
   updated_at: string;
   edited_until: string;
@@ -317,5 +326,6 @@ export interface ReviewSummary {
   avg_overall?: number | null;
   avg_atmosphere?: number | null;
   avg_organization?: number | null;
+  top_vibe_tags?: { tag: string; uses: number }[];
   recent: ReviewView[];
 }

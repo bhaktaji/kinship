@@ -312,3 +312,16 @@ execute the phases sequentially using `delivery_phase_prompt.md`.
 **North Star:** Recurring Group Retention (% of groups still meeting after 8 weeks).
 Supporting: activity → join conversion, RSVP rate, match acceptance, 30/60/90-day
 retention, discovery cache hit rate.
+### P7 — Engagement, Onboarding & Community Experience (complete)
+
+- Mandatory, resumable profile onboarding enforced server-side and in the app shell.
+- Configurable group join approval with applicant cards, reasons, consent-gated workplace data,
+  capacity-safe decisions, seven-day reapplication cooldown and audit metadata.
+- Persistent notification centre with unread badge, batching for busy chats and per-user WebSocket
+  delivery over Redis.
+- Post-activity reviews with three ratings, vibe tags, photos, seven-day editing, reporting and
+  owner moderation.
+- Profile photos, group banners and review galleries using local disk storage plus signed URLs,
+  with production guidance for object storage.
+- Migration `V5__p7_engagement.sql` introduces the schema; `V6__p7_hardening.sql` adds moderation,
+  thumbnails, chat batching and grandfathers pre-P7 profiles.

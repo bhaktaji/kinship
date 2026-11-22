@@ -287,3 +287,47 @@ Application-enforced rules (not expressible as simple constraints):
 `notifications`, `attendance` (check-in), `reports` / `blocks`,
 `payments`, `push_tokens`. They are intentionally absent to keep Phase 1
 migrations small; no MVP endpoint depends on them.
+
+## 7. P7 Additions (migrations V5, V6)
+
+### 7.1 Extended `users`
+
+`bio`, `hobbies jsonb`, `profession`, `workplace`, `workplace_shared boolean`, `profile_photo_asset_id`,
+`onboarding_completed boolean`, `onboarding_step int`. `workplace` is only exposed to group admins
+when both the profile consent flag and the join-request consent are true.
+
+### 7.2 Extended `groups`
+
+`join_policy text` (`OPEN`/`APPROVAL`, checked), `banner_asset_id`.
+
+### 7.3 `group_join_requests`
+
+`id`, `group_id → groups`, `user_id → users`, `reason` (1–500 chars), `share_workplace`,
+`status` (`PENDING`/`APPROVED`/`REJECTED`/`CANCELLED`), `decision_by → users`, `decision_reason`,
+`created_at`, `decided_at`.
+
+Invariants: partial unique index `(group_id, user_id) WHERE status='PENDING'`; decision requires an
+owner; approval creates membership in the same transaction and must respect `max_members`.
+
+### 7.4 `notifications`
+
+`id`, `user_id → users`, `type`, `title`, `body`, `entity_type`, `entity_id`, `read_at`,
+`created_at`, `group_key`, `occurrence_count`.
+
+Invariants: partial unique index `(user_id, group_key)` where `read_at IS NULL AND group_key IS NOT NULL`
+collapses unread chat notifications per group; all reads filter by `user_id`.
+
+### 7.5 `image_assets`
+
+`id`, `owner_user_id → users`, `image_type` (`PROFILE`/`GROUP_BANNER`/`REVIEW`), `group_id`,
+`review_id → reviews`, `storage_key`, `thumb_key`, `content_type`, `size_bytes`, `width`, `height`,
+`created_at`. Bytes are never stored in PostgreSQL.
+
+### 7.6 `reviews` and `review_reports`
+
+`reviews`: `occurrence_id → events`, `group_id → groups`, `user_id → users`, three ratings
+(1–5 checked), `feedback`, `vibe_tags jsonb`, `edited_until`, `hidden`, `moderated_by`,
+`moderated_at`, timestamps. Unique `(occurrence_id, user_id)`.
+
+`review_reports`: `review_id → reviews`, `reporter_user_id → users`, `reason`, unique
+`(review_id, reporter_user_id)`.

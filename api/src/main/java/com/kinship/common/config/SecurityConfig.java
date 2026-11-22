@@ -40,6 +40,9 @@ public class SecurityConfig {
                         // MetricsAccessFilter answers 404 unless the scrape token is
                         // present, so these paths are safe to reach without a JWT.
                         .requestMatchers("/actuator/prometheus", "/actuator/metrics").permitAll()
+                        // Signed image URLs must work in an img tag; the controller
+                        // verifies the HMAC and falls back to a bearer token.
+                        .requestMatchers(HttpMethod.GET, "/v1/images/**").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(entryPoint))
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);

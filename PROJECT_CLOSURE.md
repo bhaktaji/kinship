@@ -201,24 +201,28 @@ repository root rather than rely on the working directory.
 
 ## P7 — Engagement, onboarding and community experience
 
-Status: **implemented and verified.** Added onboarding fields, configurable group join approval,
-persistent notifications, post-activity reviews and image uploads. Flyway V5 applied; backend/frontend
-restarted; browser and API journeys pass.
+Status: **implemented; verification recorded in `PHASE_7.md`.** Added mandatory resumable onboarding,
+configurable group join approval with applicant review, persistent and real-time notifications,
+post-activity reviews with moderation, and profile/banner/review images.
 
-New migrations: `V5__p7_engagement.sql`.
+New migrations: `V5__p7_engagement.sql` (schema), `V6__p7_hardening.sql` (moderation, thumbnails,
+chat batching, pre-P7 profile grandfathering) and `V7__rsvp_reminders.sql` (idempotent reminders).
 
-Backend modules added: `notification`, `review`, `image`; extended `user`, `group`.
+Verification: `mvn verify` 50 tests / 0 failures, web typecheck, lint and build pass, and the Playwright
+P7 spec plus `e8-auth-session` pass against the running stack (see `PHASE_7.md` §4).
 
-Frontend routes added: `/onboarding`, `/notifications`; group join request and review UI; profile photo upload.
+Backend modules added: `notification`, `review`, `image`; extended `user`, `group`. Frontend routes:
+`/onboarding`, `/notifications`, plus join-request, review and image UI.
 
-Tests: `mvn verify` (25 unit + 18 integration, 0 failures) and `npm run lint/typecheck/build` pass.
+Known limitations:
 
-Known limitations: local filesystem image storage by default; real-time notification delivery uses polling; browser push not implemented; slow-consumer and multi-host not tested.
-
-Not exercised, and therefore not claimed:
-
-- A repository path containing spaces (this workspace has none; every path in the
-  scripts is quoted, but that was not run).
-- Docker Desktop cold start (the engine was already running).
-- The `npm ci` fallback (`web\node_modules` already existed).
-- Automatic `.env` creation from `.env.example` (a valid `.env` already existed).
+- Image bytes live on local disk (`KINSHIP_UPLOAD_DIR`, default `./uploads`) in this deployment; object
+  storage is documented but not implemented.
+- Group owners are the only admins; there is no separate admin role.
+- Browser push notifications are intentionally out of scope for P7.
+- Review averages are withheld until at least one review exists; there is no statistical confidence
+  threshold.
+- Uploaded group banners appear on the group detail page; discovery and “my groups” cards keep their
+  generated art.
+- Slow-consumer isolation, multi-host Redis failover and the full Playwright suite (beyond the P7 and
+  auth-session specs) remain untested in this pass.

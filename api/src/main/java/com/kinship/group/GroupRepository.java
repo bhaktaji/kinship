@@ -79,7 +79,7 @@ public class GroupRepository {
                 .query((rs, rowNum) -> new MemberResponse(rs.getObject("user_id", UUID.class),
                         rs.getString("display_name"), rs.getString("role"), rs.getString("status"),
                         rs.getTimestamp("joined_at").toInstant(),
-                        rs.getObject("profile_photo_asset_id", UUID.class)))
+                        rs.getObject("profile_photo_asset_id", UUID.class), null))
                 .list();
     }
 
@@ -127,6 +127,11 @@ public class GroupRepository {
                 .param("id", id).param("name", name).param("description", description)
                 .param("maxMembers", maxMembers).param("visibility", visibility)
                 .param("joinPolicy", joinPolicy).param("banner", bannerAssetId).update();
+    }
+
+    public void clearBanner(UUID groupId) {
+        jdbc.sql("UPDATE groups SET banner_asset_id = NULL, updated_at = now() WHERE id = :id")
+                .param("id", groupId).update();
     }
 
     public Optional<UUID> successorOwner(UUID groupId, UUID excludedUserId) {
@@ -199,7 +204,14 @@ public class GroupRepository {
     public GroupResponse toResponse(GroupRow row, String myRole, String myStatus) {
         return new GroupResponse(row.id(), row.name(), row.description(), row.category(), row.activityId(),
                 new LocationResponse(row.lat(), row.lng()), row.maxMembers(), row.visibility(), row.status(),
-                row.joinPolicy(), row.createdBy(), row.createdAt(), row.activeCount(), myRole, myStatus);
+                row.joinPolicy(), row.createdBy(), row.createdAt(), row.activeCount(), myRole, myStatus, null);
+    }
+
+    public GroupResponse toResponse(GroupResponse base, String bannerUrl) {
+        return new GroupResponse(base.groupId(), base.name(), base.description(), base.category(),
+                base.activityId(), base.location(), base.maxMembers(), base.visibility(), base.status(),
+                base.joinPolicy(), base.createdBy(), base.createdAt(), base.activeMemberCount(),
+                base.myRole(), base.myStatus(), bannerUrl);
     }
 
     private GroupRow mapGroup(ResultSet rs, int rowNum) throws SQLException {
@@ -209,12 +221,14 @@ public class GroupRepository {
                 rs.getDouble("lat"), rs.getDouble("lng"), rs.getInt("max_members"),
                 rs.getString("visibility"), rs.getString("status"),
                 rs.getObject("created_by", UUID.class), rs.getTimestamp("created_at").toInstant(),
-                rs.getInt("active_count"), rs.getString("join_policy"));
+                rs.getInt("active_count"), rs.getString("join_policy"),
+                rs.getObject("banner_asset_id", UUID.class));
     }
 
     public record GroupRow(UUID id, String name, String description, String category, UUID activityId,
                            double lat, double lng, int maxMembers, String visibility, String status,
-                           UUID createdBy, Instant createdAt, int activeCount, String joinPolicy) {
+                           UUID createdBy, Instant createdAt, int activeCount, String joinPolicy,
+                           UUID bannerAssetId) {
     }
 
     public record GroupLock(UUID id, String status, int maxMembers, String visibility, String joinPolicy) {

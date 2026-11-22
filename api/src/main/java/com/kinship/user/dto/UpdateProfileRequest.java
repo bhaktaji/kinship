@@ -1,6 +1,8 @@
 package com.kinship.user.dto;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 
 import java.util.List;
@@ -21,5 +23,7 @@ public record UpdateProfileRequest(
         @Size(max = 120) String workplace,
         Boolean workplaceShared,
         UUID profilePhotoAssetId,
-        Boolean onboardingCompleted) {
+        Boolean removeProfilePhoto,
+        Boolean onboardingCompleted,
+        @Min(0) @Max(4) Integer onboardingStep) {
 }

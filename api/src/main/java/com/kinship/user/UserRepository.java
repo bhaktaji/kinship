@@ -127,6 +127,26 @@ public class UserRepository {
                 .update();
     }
 
+    public void setOnboardingState(UUID id, boolean completed, int step) {
+        jdbc.sql("""
+                        UPDATE users
+                           SET onboarding_completed = :completed,
+                               onboarding_step = :step,
+                               updated_at = now()
+                         WHERE id = :id
+                        """)
+                .param("id", id)
+                .param("completed", completed)
+                .param("step", step)
+                .update();
+    }
+
+    public void clearProfilePhoto(UUID id) {
+        jdbc.sql("UPDATE users SET profile_photo_asset_id = NULL, updated_at = now() WHERE id = :id")
+                .param("id", id)
+                .update();
+    }
+
     public void updateAvailability(UUID id, String availabilityJson) {
         jdbc.sql("""
                         UPDATE users

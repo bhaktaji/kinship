@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Alert } from "@/components/Alert";
 import { CapacityMeter } from "@/components/CapacityMeter";
+import { ReviewForm } from "@/components/ReviewForm";
 import { ErrorState } from "@/components/ErrorState";
 import { Icon } from "@/components/Icon";
 import { BackLink } from "@/components/PageHeader";
@@ -286,6 +287,10 @@ export default function EventDetailPage() {
                 </p>
               ) : null}
             </div>
+
+            {!cancelled && isGoing && new Date(event.end_time).getTime() < Date.now() ? (
+              <ReviewForm token={token} occurrenceId={event.event_id} />
+            ) : null}
           </div>
         </section>
 

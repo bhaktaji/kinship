@@ -82,6 +82,16 @@ export default function GroupChatPage() {
     return map;
   }, [group.data]);
 
+  const senderPhotos = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const member of group.data?.members ?? []) {
+      if (member.profile_photo_url) {
+        map.set(member.user_id, member.profile_photo_url);
+      }
+    }
+    return map;
+  }, [group.data]);
+
   useEffect(() => {
     if (history.data) {
       merge(history.data.items);
@@ -350,7 +360,9 @@ export default function GroupChatPage() {
                   <div className={`flex items-end gap-2 ${own ? "justify-end" : "justify-start"} ${withinRun ? "mt-1" : "mt-3"}`}>
                     {!own ? (
                       <span className={withinRun ? "w-7 shrink-0" : "shrink-0"}>
-                        {!withinRun ? <Avatar name={senderName} size="xs" /> : null}
+                        {!withinRun ? (
+                          <Avatar name={senderName} src={senderPhotos.get(message.sender_id)} size="xs" />
+                        ) : null}
                       </span>
                     ) : null}
                     <div className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-sm shadow-sm sm:max-w-[70%] ${

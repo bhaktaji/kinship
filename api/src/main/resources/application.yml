@@ -44,6 +44,9 @@ spring:
       enabled: true
 
 app:
+  # Local development image storage. Point KINSHIP_UPLOAD_DIR at a mounted
+  # volume (or swap ImageService for object storage) in production.
+  upload-dir: ${KINSHIP_UPLOAD_DIR:./uploads}
   jwt:
     secret: ${KINSHIP_JWT_SECRET}
     issuer: kinship

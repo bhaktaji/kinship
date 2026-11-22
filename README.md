@@ -341,6 +341,7 @@ Copy `.env.example` to `.env`. **Never commit `.env`.**
 | `KINSHIP_COOKIE_SECURE` | no | `false` | Set `true` behind HTTPS in production |
 | `KINSHIP_CORS_ORIGINS` | no | `http://localhost:3000` | Comma-separated allowed browser origins |
 | `KINSHIP_SEED` | no | `true` in Compose | Seed the demo city when the database is empty |
+| `KINSHIP_UPLOAD_DIR` | no | `./uploads` | Directory for P7 profile photos, group banners and review photos. Mount a volume in production, or swap `ImageService` for object storage. |
 | `KINSHIP_REDIS_HOST` | native only | `localhost` | Redis host |
 | `KINSHIP_REDIS_PORT` | native only | `6379` | Redis port |
 | `KINSHIP_METRICS_TOKEN` | no | empty | Required header for `/actuator/prometheus`; empty returns 404 |

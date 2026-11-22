@@ -1,7 +1,5 @@
 package com.kinship.notification;
 
-import com.kinship.common.api.ApiException;
-import com.kinship.common.security.UserPrincipal;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -12,15 +10,40 @@ import java.util.UUID;
 @Service
 public class NotificationService {
     private final NotificationRepository repo;
+    private final NotificationPublisher publisher;
 
-    public NotificationService(NotificationRepository repo) {
+    public NotificationService(NotificationRepository repo, NotificationPublisher publisher) {
         this.repo = repo;
+        this.publisher = publisher;
     }
 
     @Transactional
     public void notify(UUID userId, String type, String title, String body, String entityType, UUID entityId) {
-        if (userId == null) return;
-        repo.insert(userId, type, title, body, entityType, entityId);
+        if (userId == null) {
+            return;
+        }
+        UUID id = repo.insert(userId, type, title, body, entityType, entityId);
+        repo.find(userId, id).ifPresent(publisher::publishAfterCommit);
+    }
+
+    /** Batch a busy group chat into one unread notification per recipient. */
+    @Transactional
+    public void notifyChatMessage(UUID recipientId, UUID actorId, UUID groupId, String groupName,
+                                  String senderName, String preview) {
+        if (recipientId == null || recipientId.equals(actorId)) {
+            return;
+        }
+        String title = "New messages in " + groupName;
+        String body = senderName + ": " + preview;
+        NotificationRepository.NotificationRecord row = repo.upsertGroupChat(recipientId, groupId, title, body);
+        publisher.publishAfterCommit(row);
+    }
+
+    @Transactional
+    public void notifyReminder(UUID userId, UUID eventId, String title, String groupName) {
+        repo.insertReminder(userId, eventId, "Coming up: " + title,
+                groupName + " meets in about a day")
+                .ifPresent(publisher::publishAfterCommit);
     }
 
     @Transactional(readOnly = true)

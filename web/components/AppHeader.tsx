@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { useAuth } from "@/lib/auth-context";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, API_BASE } from "@/lib/api";
 import type { NotificationPage } from "@/lib/types";
 import { Avatar } from "./Avatar";
 import { Icon, type IconName } from "./Icon";
@@ -23,6 +24,39 @@ function isActive(pathname: string, href: string): boolean {
 export function AppHeader() {
   const { token, user, loading, logout } = useAuth();
   const pathname = usePathname();
+  const queryClient = useQueryClient();
+
+  // Live badge: the API pushes a frame over the existing Redis-backed socket.
+  // Polling stays as a fallback when the socket cannot connect.
+  useEffect(() => {
+    if (!token) return;
+    let socket: WebSocket | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let closed = false;
+    const connect = async () => {
+      try {
+        const issued = await apiFetch<{ ticket: string }>("/v1/notifications/ticket", { method: "POST" }, token);
+        const url = API_BASE.replace(/^http/, "ws") + "/v1/ws/notifications?ticket=" + encodeURIComponent(issued.ticket);
+        socket = new WebSocket(url);
+        socket.onmessage = () => {
+          void queryClient.invalidateQueries({ queryKey: ["notification-unread"] });
+          void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+        };
+        socket.onclose = () => {
+          if (!closed) retry = setTimeout(connect, 5000);
+        };
+      } catch {
+        if (!closed) retry = setTimeout(connect, 15000);
+      }
+    };
+    void connect();
+    return () => {
+      closed = true;
+      if (retry) clearTimeout(retry);
+      socket?.close();
+    };
+  }, [token, queryClient]);
+
   const unread = useQuery({
     queryKey: ["notification-unread", token],
     queryFn: () => apiFetch<NotificationPage>("/v1/notifications?limit=1", {}, token),
@@ -85,7 +119,7 @@ export function AppHeader() {
                 className="hidden items-center gap-2 rounded-full py-1 pl-1 pr-2.5 transition hover:bg-ink/[0.05] sm:flex"
                 aria-label={`${user.display_name}, open profile`}
               >
-                <Avatar name={user.display_name} size="sm" />
+                <Avatar name={user.display_name} src={user.profile_photo_url} size="sm" />
                 <span className="hidden max-w-28 truncate text-small font-medium text-ink lg:inline">
                   {user.display_name}
                 </span>

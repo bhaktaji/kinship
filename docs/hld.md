@@ -267,3 +267,59 @@ content moderation beyond length limits.
 | TTL-only discovery cache | No invalidation pipeline to build | Up to 120 s stale cards |
 | Async matching | CPU-heavy and not user-blocking | Users wait for a job result |
 | Capacity via row lock | Correct under concurrency with simple SQL | Hot-row contention on very popular events (acceptable at MVP scale) |
+
+## 14. P7 — Engagement, Onboarding & Community Experience
+
+P7 adds the social layer that turns a working group tool into a community product. It reuses the
+existing modular monolith, PostgreSQL, Redis and WebSocket stack; no new infrastructure service is
+introduced.
+
+### 14.1 Onboarding
+
+Every account starts with `onboarding_completed = false`. A servlet filter (`OnboardingRequiredFilter`)
+rejects gated `/v1` calls with `403 ONBOARDING_REQUIRED` until the profile has a display name,
+location, at least one availability window, at least one interest and at least one hobby. Profile,
+interest, notification, image and auth endpoints stay reachable so a mobile user can finish or
+resume the flow. Completion is derived from persisted state, never from a client flag. Step progress
+(`onboarding_step`) is saved on every step. Accounts that already had a usable pre-P7 profile are
+grandfathered by migration `V6`.
+
+### 14.2 Group join approval
+
+Groups carry `join_policy` (`OPEN` by default, or `APPROVAL`). Approval groups expose
+"Request to join" with a 1–500 character reason; requests are stored with applicant, reason,
+workplace-consent flag, status and decision metadata. One pending request per user per group is a
+partial unique index, and a rejected applicant waits seven days before reapplying. Owners approve or
+reject under a row lock so concurrent decisions admit at most one member and capacity is respected.
+Switching to `OPEN` resolves the queue: applicants are approved up to capacity, the rest are
+cancelled and notified. Workplace is visible to admins only when the applicant both consents
+(`workplace_shared`) and shares it with the request.
+
+### 14.3 Notifications
+
+Notifications are rows in PostgreSQL with a per-user index and a partial index for unread counts.
+Types cover messages, members, join decisions, event changes, RSVP reminders and reviews. Busy
+group chats collapse into one unread row per group (`group_key = chat:<group id>`), so a hundred
+messages do not create a hundred rows. Delivery is pushed over a per-user WebSocket
+(`/v1/ws/notifications`) backed by Redis pub/sub on `notifications:<user id>`; polling remains as a
+fallback. The sender is never notified of their own action, and every read/mark-read query is scoped
+by `user_id`.
+
+### 14.4 Reviews
+
+Attendees (`GOING`) can review an occurrence after it ends, once per occurrence, with three 1–5 star
+dimensions, optional feedback, fixed vibe tags and up to four photos. Re-submitting inside the
+seven-day edit window updates the same row; afterwards `409 EDIT_WINDOW_CLOSED`. Group summaries
+expose count, averages, top vibe tags and recent reviews, and hide reviews moderated by the owner.
+Reports are stored in `review_reports` with one report per user per review.
+
+### 14.5 Images
+
+`image_assets` stores ownership and metadata only; bytes live on local disk by default
+(`KINSHIP_UPLOAD_DIR`, `./uploads`) so development needs no cloud credentials. Uploads are
+sniffed by magic bytes (JPEG/PNG/WebP/GIF, 5 MB max), ownership-checked by type (profile, group
+banner for owners, review photos for the author), limited to 100 assets per user and given a 480 px
+thumbnail. Reads use short-lived HMAC-signed URLs (`exp` + `sig`) so `<img>` tags work without a
+bearer token while assets stay unguessable; unsigned reads require a session. Production can point
+the upload directory at a mounted volume or replace `ImageService` with object storage without
+changing the API.

@@ -195,7 +195,7 @@ class GroupsEventsIT {
                 Map.of("email", email, "password", "Demo12345!", "display_name", "P2 IT",
                         "timezone", "Europe/Berlin"), JsonNode.class);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        return response.getBody().path("access_token").asText();
+        return com.kinship.support.TestOnboarding.complete(rest, response.getBody().path("access_token").asText());
     }
 
     private String tokenFor(String token) {

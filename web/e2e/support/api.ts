@@ -100,9 +100,20 @@ export async function completeProfile(
         },
       ],
       interests: interests.map((id) => ({ interest_id: id, weight: 1 })),
+      hobbies: ["reading", "cooking"],
+      onboarding_completed: true,
     },
   });
   expect(response.status(), await response.text()).toBe(200);
+}
+
+/** Completes onboarding through the API; used after registerViaUi. */
+export async function completeOnboarding(
+  request: APIRequestContext,
+  token: string,
+): Promise<void> {
+  const ids = await interestIds(request, token);
+  await completeProfile(request, token, [ids.bouldering ?? ids.hiking ?? Object.values(ids)[0]]);
 }
 
 export interface GroupSummary {
@@ -113,7 +124,12 @@ export interface GroupSummary {
 export async function createGroup(
   request: APIRequestContext,
   token: string,
-  options: { name: string; visibility?: "public" | "private"; maxMembers?: number } = {
+  options: {
+    name: string;
+    visibility?: "public" | "private";
+    maxMembers?: number;
+    joinPolicy?: "OPEN" | "APPROVAL";
+  } = {
     name: "E2E group",
   },
 ): Promise<GroupSummary> {
@@ -126,6 +142,7 @@ export async function createGroup(
       location: BERLIN,
       max_members: options.maxMembers ?? 6,
       visibility: options.visibility ?? "public",
+      join_policy: options.joinPolicy ?? "OPEN",
     },
   });
   expect(response.status(), await response.text()).toBe(201);
@@ -261,6 +278,23 @@ export async function messageHistory(
 
 /* ------------------------------------------------------------------ */
 /* Browser session helpers                                             */
+
+/**
+ * Fills a controlled React input and confirms the value stuck. A fill that
+ * lands before hydration is undone when React attaches state to the input,
+ * which leaves a required field empty and silently blocks form submission.
+ */
+async function fillStable(page: Page, selector: string, value: string): Promise<void> {
+  const field = page.locator(selector).first();
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await field.fill(value);
+    if ((await field.inputValue()) === value) {
+      return;
+    }
+    await page.waitForTimeout(200);
+  }
+  expect(await field.inputValue(), `${selector} did not keep its value`).toBe(value);
+}
 /* ------------------------------------------------------------------ */
 
 export async function registerViaUi(page: Page, creds: Credentials): Promise<string> {
@@ -269,30 +303,44 @@ export async function registerViaUi(page: Page, creds: Credentials): Promise<str
       response.url().endsWith("/v1/auth/register") && response.request().method() === "POST",
   );
   await page.goto(`${WEB_BASE}/register`);
-  await page.locator('input[autocomplete="nickname"]').fill(creds.displayName);
-  await page.locator('input[type="email"]').fill(creds.email);
-  await page.locator('input[type="password"]').fill(creds.password);
+  await fillStable(page, 'input[autocomplete="nickname"]', creds.displayName);
+  await fillStable(page, 'input[type="email"]', creds.email);
+  await fillStable(page, 'input[type="password"]', creds.password);
   await page.getByRole("button", { name: "Create account" }).click();
   const response = await tokenResponse;
   expect(response.status(), await response.text()).toBe(201);
   const body = await response.json();
-  await expect(page).toHaveURL(`${WEB_BASE}/`);
+  // New accounts land on onboarding; complete it before the suite continues.
+  await expect(page).toHaveURL(`${WEB_BASE}/onboarding`);
+  await completeOnboarding(page.request, body.access_token as string);
+  await page.goto(`${WEB_BASE}/`);
   return body.access_token as string;
 }
 
 export async function loginViaUi(page: Page, creds: Credentials): Promise<string> {
-  const tokenResponse = page.waitForResponse(
-    (response) => response.url().endsWith("/v1/auth/login") && response.request().method() === "POST",
-  );
   await page.goto(`${WEB_BASE}/login`);
-  await page.locator('input[type="email"]').fill(creds.email);
-  await page.locator('input[type="password"]').fill(creds.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  const response = await tokenResponse;
-  expect(response.status(), await response.text()).toBe(200);
-  const body = await response.json();
-  await expect(page).toHaveURL(`${WEB_BASE}/`);
-  return body.access_token as string;
+  // Give the client tree a moment to hydrate before typing: a fill that races
+  // hydration is later reset by React's controlled inputs.
+  await page.waitForTimeout(800);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await fillStable(page, 'input[type="email"]', creds.email);
+    await fillStable(page, 'input[type="password"]', creds.password);
+    await expect(page.locator('input[type="email"]').first()).toHaveValue(creds.email);
+    const responsePromise = page.waitForResponse(
+      (response) => response.url().endsWith("/v1/auth/login") && response.request().method() === "POST",
+      { timeout: 8000 },
+    ).catch(() => null);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    const response = await responsePromise;
+    if (response) {
+      expect(response.status(), await response.text()).toBe(200);
+      const body = await response.json();
+      await expect(page).toHaveURL(`${WEB_BASE}/`);
+      return body.access_token as string;
+    }
+    await page.waitForTimeout(500);
+  }
+  throw new Error(`Could not sign in as ${creds.email}: the login form never submitted`);
 }
 
 /** Counts entries in the IndexedDB outbox (lib/outbox.ts) from the page. */

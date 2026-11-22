@@ -37,7 +37,8 @@ public final class GroupDtos {
             @Min(2) @Max(20) Integer maxMembers,
             @Pattern(regexp = "public|private", message = "visibility must be public or private") String visibility,
             @Pattern(regexp = "OPEN|APPROVAL", message = "join_policy must be OPEN or APPROVAL") String joinPolicy,
-            java.util.UUID bannerAssetId) {
+            java.util.UUID bannerAssetId,
+            Boolean removeBanner) {
     }
 
     public record JoinResponse(UUID groupId, String status) {
@@ -48,7 +49,7 @@ public final class GroupDtos {
     }
 
     public record MemberResponse(UUID userId, String displayName, String role, String status, Instant joinedAt,
-                                 UUID profilePhotoAssetId) {
+                                 UUID profilePhotoAssetId, String profilePhotoUrl) {
     }
 
     public record GroupResponse(
@@ -66,7 +67,8 @@ public final class GroupDtos {
             Instant createdAt,
             int activeMemberCount,
             String myRole,
-            String myStatus) {
+            String myStatus,
+            String bannerUrl) {
     }
 
     public record GroupDetailResponse(GroupResponse group, List<MemberResponse> members,
@@ -101,7 +103,9 @@ public final class GroupDtos {
 
     public record JoinRequestView(
             UUID requestId, UUID groupId, UUID userId, String reason, boolean shareWorkplace,
-            String displayName, String bio, String hobbiesJson, String profession, String workplace,
-            UUID profilePhotoAssetId, String availabilityJson, java.time.Instant createdAt) {
+            String displayName, String bio, List<String> hobbies, String profession, String workplace,
+            UUID profilePhotoAssetId, String profilePhotoUrl,
+            List<com.kinship.user.dto.AvailabilitySlot> availability,
+            java.time.Instant createdAt) {
     }
 }
